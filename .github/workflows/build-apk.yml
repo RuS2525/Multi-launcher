@@ -66,11 +66,16 @@ jobs:
 
       - name: Build APK
         run: |
+          PROJECT_ABS="$(realpath "$PROJECT_DIR")"
+
+          echo "Building from: $PROJECT_ABS"
+
           docker run --rm \
-            -v "$PROJECT_DIR:/w" \
+            -v "$PROJECT_ABS:/w" \
             -w /w \
             mewgenics-build \
             sh tools/build.sh --lazy
+lazy
 
       - name: Collect APK
         if: success()
