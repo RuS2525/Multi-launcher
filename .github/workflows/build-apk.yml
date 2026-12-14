@@ -75,7 +75,7 @@ jobs:
             -w /w \
             mewgenics-build \
             sh tools/build.sh --lazy
-lazy
+
 
       - name: Collect APK
         if: success()
