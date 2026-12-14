@@ -12,36 +12,48 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find and extract project ZIP
+      - name: Extract nested project
         run: |
           set -e
 
-          ZIP_FILE=$(find . -type f -name '*.zip' | head -n 1)
+          mkdir -p extracted/outer extracted/project
+
+          ZIP_FILE=$(find . -maxdepth 2 -type f -name '*.zip' | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP not found"
+            echo "ERROR: Outer ZIP not found"
             exit 1
           fi
 
-          echo "Found archive: $ZIP_FILE"
+          echo "Outer archive: $ZIP_FILE"
+          unzip -q "$ZIP_FILE" -d extracted/outer
 
-          mkdir -p extracted
-          unzip -q "$ZIP_FILE" -d extracted
+          INNER_ZIP=$(find extracted/outer -type f -name '*.zip' | head -n 1)
 
-          PROJECT_DIR=$(find extracted -type f \
-            -path '*/tools/build.sh' \
-            -printf '%h\n' | sed 's|/tools$||' | head -n 1)
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Project directory not found"
-            find extracted -maxdepth 4 -type f
+          if [ -z "$INNER_ZIP" ]; then
+            echo "ERROR: Inner ZIP not found"
+            find extracted/outer -maxdepth 4 -type f
             exit 1
           fi
+
+          echo "Inner archive: $INNER_ZIP"
+          unzip -q "$INNER_ZIP" -d extracted/project
+
+          BUILD_SCRIPT=$(find extracted/project -type f \
+            -path '*/tools/build.sh' -print -quit)
+
+          if [ -z "$BUILD_SCRIPT" ]; then
+            echo "ERROR: tools/build.sh not found"
+            find extracted/project -maxdepth 5 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$(dirname "$BUILD_SCRIPT")")
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project found: $PROJECT_DIR"
+          echo "Found project: $PROJECT_DIR"
 
-      - name: Prepare build
+      - name: Prepare project
         run: |
           cd "$PROJECT_DIR"
           mkdir -p work
@@ -55,7 +67,7 @@ jobs:
       - name: Build APK
         run: |
           docker run --rm \
-            -v "$PROJECT_DIR":/w \
+            -v "$PROJECT_DIR:/w" \
             -w /w \
             mewgenics-build \
             sh tools/build.sh --lazy
@@ -64,14 +76,13 @@ jobs:
         if: success()
         run: |
           mkdir -p artifacts
-
           find "$PROJECT_DIR" -type f -name '*.apk' \
             -exec cp {} artifacts/ \;
 
-          if [ -z "$(ls -A artifacts)" ]; then
-            echo "ERROR: APK was not generated"
+          test -n "$(ls -A artifacts)" || {
+            echo "APK was not generated"
             exit 1
-          fi
+          }
 
       - name: Upload APK
         if: success()
@@ -81,9 +92,12 @@ jobs:
           path: artifacts/*.apk
           if-no-files-found: error
 
-      - name: Show build logs
+      - name: Debug files and logs
         if: failure()
         run: |
-          find extracted -type f \
-            \( -name '*.log' -o -name '*.txt' \) \
-            -print
+          echo "Project files:"
+          find extracted -maxdepth 5 -type f | head -200
+
+          echo "Build logs:"
+          find extracted -type f -name '*.log' \
+            -exec tail -n 80 {} \;
