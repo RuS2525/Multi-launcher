@@ -6,7 +6,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          unzip -q multigame_engine_exe_launch.zip
+          unzip -q *.zip
           cd mewgenics-android-main
           mkdir -p work && chmod +x tools/*.sh
           docker build -t mewgenics-build docker/
