@@ -1,17 +1,89 @@
+
 name: Build APK
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+
 jobs:
   apk:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - run: |
-          unzip -q *.zip
-          cd mewgenics-android-main
-          mkdir -p work && chmod +x tools/*.sh
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find and extract project ZIP
+        run: |
+          set -e
+
+          ZIP_FILE=$(find . -type f -name '*.zip' | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Project ZIP not found"
+            exit 1
+          fi
+
+          echo "Found archive: $ZIP_FILE"
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          PROJECT_DIR=$(find extracted -type f \
+            -path '*/tools/build.sh' \
+            -printf '%h\n' | sed 's|/tools$||' | head -n 1)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Project directory not found"
+            find extracted -maxdepth 4 -type f
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project found: $PROJECT_DIR"
+
+      - name: Prepare build
+        run: |
+          cd "$PROJECT_DIR"
+          mkdir -p work
+          chmod +x tools/*.sh
+
+      - name: Build Docker image
+        run: |
+          cd "$PROJECT_DIR"
           docker build -t mewgenics-build docker/
-          docker run --rm -v "$PWD":/w mewgenics-build sh tools/build.sh --lazy
-      - uses: actions/upload-artifact@v4
-        with: {name: apk, path: mewgenics-android-main/out/*.apk, if-no-files-found: error}
-      - if: failure()
-        run: grep -n -m30 -iE "error|undefined" mewgenics-android-main/work/*.log || true
+
+      - name: Build APK
+        run: |
+          docker run --rm \
+            -v "$PROJECT_DIR":/w \
+            -w /w \
+            mewgenics-build \
+            sh tools/build.sh --lazy
+
+      - name: Collect APK
+        if: success()
+        run: |
+          mkdir -p artifacts
+
+          find "$PROJECT_DIR" -type f -name '*.apk' \
+            -exec cp {} artifacts/ \;
+
+          if [ -z "$(ls -A artifacts)" ]; then
+            echo "ERROR: APK was not generated"
+            exit 1
+          fi
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MultiGame-Engine-APK
+          path: artifacts/*.apk
+          if-no-files-found: error
+
+      - name: Show build logs
+        if: failure()
+        run: |
+          find extracted -type f \
+            \( -name '*.log' -o -name '*.txt' \) \
+            -print
